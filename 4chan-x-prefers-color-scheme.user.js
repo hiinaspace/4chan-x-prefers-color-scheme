@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         4chan prefers-color-scheme
 // @namespace    https://hiina.space/
-// @version      0.1.0
+// @version      0.3.0
 // @description  Switch 4chan between Yotsuba B (light) and Tomorrow (dark) to follow the OS prefers-color-scheme, live. Coexists with 4chan X.
 // @author       s
 // @license      WTFPL
@@ -19,10 +19,16 @@
   const LIGHT_THEME = 'yotsuba-b';
 
   // 4chan's main/active stylesheet carries title="switch"; native theme switching swaps its
-  // href to one of the advertised alternate stylesheets. 4chan X watches that href to derive
-  // the <html> theme class, so swapping it re-themes both native 4chan and 4chan X.
+  // href to one of the advertised alternate stylesheets. 4chan X only *reads* that href (to
+  // derive the <html> theme class), so swapping it re-themes both native 4chan and 4chan X.
   const MAIN_SELECTOR = 'link[title=switch]';
   const ALT_SELECTOR = 'link[rel="alternate stylesheet"]';
+
+  // 4chan's native theme dropdown at the bottom of the page. Since the theme now always follows
+  // the OS, this control no longer does anything, so we hide it and show a disabled "System"
+  // stand-in to make that obvious.
+  const SELECTOR = '#styleSelector';
+  const INDICATOR_ID = 'pcs-style-indicator';
 
   const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -35,7 +41,9 @@
     return (title || '').toLowerCase().replace('new', '').trim().replace(/\s+/g, '-');
   }
 
-  // Returns true once the swap has been applied (or was already correct).
+  // Point the active stylesheet at the alternate matching the OS preference. Returns true once
+  // the matching alternate exists (whether or not a swap was needed). Safe to call repeatedly:
+  // it only writes when the href actually differs, so it converges and never loops.
   function apply() {
     const main = document.querySelector(MAIN_SELECTOR);
     if (!main) {
@@ -56,14 +64,71 @@
     return false;
   }
 
-  // The head links may not exist yet at document-start; retry until the main stylesheet shows up.
-  if (!apply()) {
-    const observer = new MutationObserver(function () {
-      if (apply()) {
-        observer.disconnect();
+  // Once the active stylesheet exists, keep re-asserting our theme. 4chan's *native* code applies
+  // the saved theme from localStorage['4chan-settings'] on load, often after our document-start
+  // run, which would otherwise win the race. Watching the href (same mechanism 4chan X uses)
+  // lets us flip it back whenever anything changes it to a non-preferred theme.
+  let watched = false;
+  function watch(main) {
+    if (watched) {
+      return;
+    }
+    watched = true;
+    new MutationObserver(apply).observe(main, {
+      attributes: true,
+      attributeFilter: ['href'],
+    });
+  }
+
+  // Hide 4chan's native theme dropdown and drop in a disabled "System" stand-in beside it.
+  // We leave the native <select> in the DOM (just hidden) so 4chan's own code can keep poking
+  // it harmlessly; our indicator is a separate element nothing else touches. Returns true once
+  // the native select exists (and has been handled).
+  function decorateSelector() {
+    const sel = document.querySelector(SELECTOR);
+    if (!sel) {
+      return false;
+    }
+    if (!document.getElementById(INDICATOR_ID)) {
+      sel.style.display = 'none';
+
+      const indicator = document.createElement('select');
+      indicator.id = INDICATOR_ID;
+      indicator.disabled = true;
+      indicator.title = 'Theme follows your OS light/dark setting (prefers-color-scheme).';
+      const option = document.createElement('option');
+      option.textContent = 'System';
+      indicator.appendChild(option);
+
+      sel.parentNode.insertBefore(indicator, sel.nextSibling);
+    }
+    return true;
+  }
+
+  function tick() {
+    const main = document.querySelector(MAIN_SELECTOR);
+    if (main) {
+      watch(main);
+    }
+    // Evaluate both every tick (don't short-circuit); finder stops only once both are handled.
+    const themeReady = apply();
+    const selectorReady = decorateSelector();
+    return themeReady && selectorReady;
+  }
+
+  // The relevant elements may not exist yet at document-start; retry until both are handled,
+  // and give up at the latest by load (the native select is absent on some pages, e.g. 404s).
+  if (!tick()) {
+    const finder = new MutationObserver(function () {
+      if (tick()) {
+        finder.disconnect();
       }
     });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
+    finder.observe(document.documentElement, { childList: true, subtree: true });
+    window.addEventListener('load', function () {
+      tick();
+      finder.disconnect();
+    });
   }
 
   // Re-theme live when the OS light/dark preference changes (no polling needed).

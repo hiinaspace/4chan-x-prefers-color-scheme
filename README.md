@@ -30,7 +30,10 @@ No GM permissions or network access are needed (`@grant none`); it only swaps wh
 
 ## Notes
 
-- You can still change the theme manually with 4chan's native dropdown for the current
-  session; the OS preference is re-asserted on the next page load or when the OS toggles.
-- There may be a brief flash of your saved 4chan theme on load if it differs from your OS
-  preference, before the script swaps it.
+- The OS preference always wins: the script keeps the active stylesheet pinned to the
+  matching theme, so 4chan's own native theme dropdown is effectively overridden. (4chan
+  applies its saved theme on each page load, after this script's first run, so the script
+  watches the active stylesheet and flips it back.)
+- To make that obvious, the native theme dropdown at the bottom of the page is hidden and
+  replaced with a disabled **System** selector.
+- There may be a brief flash of your saved 4chan theme on load before the script swaps it.
